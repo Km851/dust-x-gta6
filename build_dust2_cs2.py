@@ -51,7 +51,9 @@ WORLD_MAT = os.path.join(IMP, 'cs2_export_mat', 'maps', 'de_dust2', 'world.gltf'
 SKYBOX = os.path.join(IMP, 'cs2_skybox', 'maps', 'prefabs', 'de_dust2', 'de_dust2_skybox', 'world.gltf')
 SKY_CAMERA = (-8.0, -308.0, 202.0)  # its sky_camera origin (Hammer units); scale 16
 SKY_NEAR, SKY_FAR, SKY_SOFT = 400.0, 560.0, 1500.0  # beyond SKY_NEAR m, pulled in along the line of sight
-MAX_TILE = 180.0  # metres: a piece's corners are stored within 128 m of its centre
+NEAR_R = 100.0  # metres from the middle: textures with any triangle this close are the map's own
+NEAR_POOLS = ('props/', 'weapons/')
+MAX_TILE = 250.0  # metres: the parts of a piece are stored within 128 m of its centre
 CANDIDATES = os.path.join(BASE, 'tex_re', 'hijack', 'candidates.json')
 PAIRS = os.path.join(BASE, 'tex_re', 'hijack', 'pairs.json')
 POOL_BACKUPS = os.path.join(BASE, 'backups', 'texture-pools')
@@ -78,7 +80,7 @@ MARGIN = 30.0  # scenery kept around the playable area, metres
 
 DROP = ('wires', 'wire_attachments', 'decal', 'overlay', '_alpha', 'palm_frond', 'grape_leaves', 'weeds',
         'sumac', 'sagebrush', 'olive_branch', 'zebra_grass', 'agave', '_card', 'lightshaft', 'steam',
-        'chainlink_fence_wire', 'bounce', 'black_simple', '_nsh', 'hammer_mesh', 'soccer_ball')
+        'chainlink_fence_wire', 'black_simple', '_nsh', 'hammer_mesh', 'soccer_ball')
 
 # donor colour chart swatches (column, row), as the earlier builds used them
 SWATCH = {'sand_floor': (1, 4), 'ramp_sand': (2, 3), 'wall_base': (2, 3), 'wall_upper': (2, 4),
@@ -288,8 +290,23 @@ def kd_tiles(vc, vtri_verts, cc, col_tris, lo, hi):
         ax = 0 if hi[0] - lo[0] >= hi[1] - lo[1] else 1
         pts = np.r_[vc[vi, ax], cc[ci, ax]]
         # split at the median, or across the middle when the split is only for size
-        cut = float(np.median(pts)) if fits(vi, ci) is False else (lo[ax] + hi[ax]) / 2
-        cut = min(max(cut, lo[ax] + 0.5), hi[ax] - 0.5)
+        if fits(vi, ci):
+            cut = (lo[ax] + hi[ax]) / 2
+        elif len(ci):
+            cut = float(np.median(pts))
+        else:
+            # pictures: the first piece takes as much as one piece holds, the rest goes on
+            # (median cuts left pieces half empty, and the game takes only so many)
+            order = np.sort(vc[vi, ax])
+            ok_n, bad_n = 1, len(order)
+            while bad_n - ok_n > 1:
+                mid = (ok_n + bad_n) // 2
+                if fits(vi[vc[vi, ax] < order[mid]], ci[:0]):
+                    ok_n = mid
+                else:
+                    bad_n = mid
+            cut = float(order[ok_n])
+        cut = min(max(cut, lo[ax] + 0.01), hi[ax] - 0.01)
         l_hi, r_lo = list(hi), list(lo)
         l_hi[ax], r_lo[ax] = cut, cut
         rec(lo, tuple(l_hi), vi[vc[vi, ax] < cut], ci[cc[ci, ax] < cut])
@@ -372,22 +389,34 @@ def textured_pieces(a, CP, CT, shift, half, bdir):
     # more room than any 1024 one, so the largest surfaces get those, pictures doubled up to fit
     area = {ti: sum(float(textured.tri_area(P, T).sum()) for P, N, UV, T in parts) for ti, parts in parts_of.items()}
     big_left = sum(1 for r in slots.rows if r['size'] == 2048) - sum(t['kind'] == 'atlas' for t in textures)
+    # textures on the map itself go only where the game loads them at once (props and weapon
+    # files): at the map, vehicle files load late or not at all (white walls and floors).
+    # The far skybox may use the vehicle files.
+    near = {ti: any(bool((np.linalg.norm(P[T].mean(1)[:, :2], axis=1) < NEAR_R).any()) for P, N, UV, T in parts)
+            for ti, parts in parts_of.items()}
+    print(f'  {sum(near.values())} textures on the map itself (props and weapon files only), '
+          f'{len(textures) - sum(near.values())} on the far skybox only')
     soft_count = {}
-    for ti in sorted(range(len(textures)), key=lambda t: (textures[t]["kind"] != "atlas", -area.get(t, 0))):
+    for ti in sorted(range(len(textures)), key=lambda t: (not near.get(t), textures[t]["kind"] != "atlas", -area.get(t, 0))):
         tex = textures[ti]
         image = textured.picture(tex)
-        size = tex['size']
         row = None
-        if tex['kind'] == 'tile' and big_left > 0 and size < 2048:
-            row, data, soft = slots.take(f'{PREFIX}t{ti:03d}', hijack.doubled(image, 2048), 2048)
+        for pools in ((NEAR_POOLS, None) if near.get(ti) else (None,)):
+            size = tex['size']
+            if tex['kind'] == 'tile' and big_left > 0 and size < 2048:
+                row, data, soft = slots.take(f'{PREFIX}t{ti:03d}', hijack.doubled(image, 2048), 2048, pools=pools)
+                if row is not None:
+                    big_left -= 1
+                    size = 2048
+            while row is None and size >= 256:
+                pic = image if image.size[0] == size else image.resize((size, size), Image.LANCZOS)
+                row, data, soft = slots.take(f'{PREFIX}t{ti:03d}', hijack.softer(pic), size,
+                                             tight=tex['kind'] == 'atlas', pools=pools)
+                if row is None:
+                    size //= 2
             if row is not None:
-                big_left -= 1
-                size = 2048
-        while row is None and size >= 256:
-            pic = image if image.size[0] == size else image.resize((size, size), Image.LANCZOS)
-            row, data, soft = slots.take(f'{PREFIX}t{ti:03d}', hijack.softer(pic), size, tight=tex['kind'] == 'atlas')
-            if row is None:
-                size //= 2
+                break
+            print(f'  texture {ti}: no room in the props and weapon files, a vehicle file after all')
         if row is None:
             sys.exit(f'no free slot takes texture {ti}')
         chosen.append((row, data))

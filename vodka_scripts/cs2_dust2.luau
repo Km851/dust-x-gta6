@@ -4,12 +4,14 @@ local Cs2Arena = require("cs2_arena")
 local Cs2Combat = require("cs2_combat")
 local Cs2Hud = require("cs2_hud")
 local ViseHelpers = require("vise_helpers")
+local Cs2Movement = require("cs2_movement")
 -- The whole map (156 pieces with CS2 textures) must be built within this time.
 local BUILD_LIMIT_SEC = 1500
 -- Dust 2 is always a sunny afternoon: while the map is up the clock is held there
 local DAY_HOUR = 14
 local day_timer = 0.0
 local day_locked = false
+local ghost_town = false
 
 local BUY_KEYS = { "1", "2", "3", "4", "5", "6", "7", "8", "9" }
 local AK47_HASH = 0x5DD5E66D
@@ -88,6 +90,15 @@ local combat = Cs2Combat.new({
     log = function(msg: string)
         vise.log("[cs2_combat] " .. msg)
     end,
+})
+-- CS2 movement (OFF by default; toggled from the UI / R1+Square / K)
+local movement = Cs2Movement.new({
+    log = function(msg: string)
+        vise.log("[cs2_movement] " .. msg)
+    end,
+    arena = arena,
+    combat = combat,
+    debug = true, -- logs commanded vs measured speed every 2 s (first tests)
 })
 
 local hud_visible = true
@@ -473,7 +484,12 @@ local function execute_full_cleanup()
     leave_platform(ped)
     set_fly_roam(false, ped)
     combat:cleanup()
+    movement:cleanup(ped)
     arena:cleanup()
+    if ghost_town then
+        ghost_town = false
+        pcall(vise.native.call, "VEHICLE::_SET_VEHICLE_DENSITY_MULTIPLIER_CAP", "f32->", 1.0)
+    end
     if day_locked then
         ViseHelpers.set_weather(nil)
         day_locked = false
@@ -605,6 +621,21 @@ vise.on_tick(function(dt: number)
 
     update_build(ped, safe_dt)
 
+    -- No GTA pedestrians while the map loads or is up. Traffic stays: over half the map's
+    -- textures sit in the game's vehicle texture files, which go unloaded (white) with no cars about
+    if arena:is_deployed() or arena:get_state().building then
+        if not ghost_town then
+            ghost_town = true
+            vise.log("[cs2_dust2] GTA pedestrians off while the map is up")
+        end
+        pcall(vise.native.call, "PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME", "f32->", 0.0)
+        pcall(vise.native.call, "PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME", "f32->", 0.0)
+        pcall(vise.native.call, "PED::_SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME", "f32->", 0.0)
+    elseif ghost_town then
+        ghost_town = false
+        pcall(vise.native.call, "VEHICLE::_SET_VEHICLE_DENSITY_MULTIPLIER_CAP", "f32->", 1.0)
+    end
+
     -- 1. Poll DualSense (native GameInput) + XInput fallback
     poll_pad_state()
 
@@ -694,6 +725,9 @@ vise.on_tick(function(dt: number)
             elseif pad_pressed("DPAD_DOWN") then
                 pending_action = "cleanup"
                 combo_block_grace = 0.25
+            elseif pad_pressed("SQUARE") then
+                pending_action = "toggle_movement"
+                combo_block_grace = 0.25
             end
         end
 
@@ -717,6 +751,8 @@ vise.on_tick(function(dt: number)
         elseif vise.input.just_pressed("B") then
             combat:toggle_buy_menu()
             pad_nav_repeat_timer = 0.35
+        elseif vise.input.just_pressed("K") then
+            pending_action = "toggle_movement"
         elseif vise.input.just_pressed("DELETE") or vise.input.just_pressed("DEL") then
             pending_action = "cleanup"
         end
@@ -728,6 +764,9 @@ vise.on_tick(function(dt: number)
         pending_action = nil
         if act == "cleanup" then
             execute_full_cleanup()
+        elseif act == "toggle_movement" then
+            local on = movement:toggle(ped)
+            vise.log("[cs2_dust2] CS2 movement: " .. (if on then "ON" else "OFF"))
         elseif pending_build ~= nil then
             -- Keep the staged entity still until the last arena piece is in place.
             vise.log("[cs2_arena] " .. arena:get_state().status .. " - waiting before " .. act)
@@ -801,6 +840,12 @@ vise.on_tick(function(dt: number)
         update_roam_physics(ped, safe_dt)
     end
 
+    -- 6b. CS2 movement (no-op unless enabled; steps aside in vehicles / ragdoll / fly-roam / building)
+    movement:tick(safe_dt, ped, {
+        fly_roam = fly_roam_enabled,
+        busy = pending_build ~= nil,
+    })
+
     -- 7. Per-tick updates for spawners, Focus meter, and bot tracking
     arena:tick(safe_dt)
     combat:tick(safe_dt, ped or last_ped, nil)
@@ -822,6 +867,15 @@ vise.ui.on_menu(function()
         vise.ui.separator()
         local next_vis, vis_ch = vise.ui.checkbox("Show CS2 HUD Overlay", hud_visible)
         if vis_ch then hud_visible = next_vis end
+        local ms = movement:get_state() -- pure read, no natives
+        local mv_on, mv_ch = vise.ui.checkbox("CS2 movement (R1+Sq / K)", ms.enabled)
+        if mv_ch and mv_on ~= ms.enabled then
+            pending_action = "toggle_movement" -- natives only run on the tick thread
+        end
+        if ms.enabled then
+            vise.ui.text(string.format("Move: %s | %s | %.0f / %.0f u/s%s", ms.mode, ms.weapon,
+                ms.speed_ups, ms.max_ups, if ms.crouched then " | crouched" else ""))
+        end
         if vise.ui.button("Gellhorn Open (L1+Up)") then
             pending_action = "deploy_gellhorn"
         end
@@ -867,7 +921,7 @@ vise.ui.on_menu(function()
         x = 60,
         y = 110,
         w = 450,
-        h = 330,
+        h = 370,
     })
 end)
 

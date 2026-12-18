@@ -59,11 +59,12 @@ class Slots:
                 return False
         return True
 
-    def take(self, name, images, size, tries=60, tight=False):
+    def take(self, name, images, size, tries=60, tight=False, pools=None):
         """A free slot of this size whose chunks take the first picture of `images`
         (best first) that fits any, the tightest fitting slot first (the roomy ones stay
         for pictures that need them): -> (row, texture data, picture number)."""
-        rows = [r for r in self.rows if r['size'] == size and r['key'] not in self.used]
+        rows = [r for r in self.rows if r['size'] == size and r['key'] not in self.used
+                and (pools is None or r['pool'].startswith(pools))]
         if not rows:
             return None, None, None
         kinds = {(r['mips'], r['mode'] >> 1 & 0xF != 0) for r in rows}

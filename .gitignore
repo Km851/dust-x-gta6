@@ -32,3 +32,14 @@ __pycache__/
 *.pyc
 *.obj
 bounds_re/*.xml
+# research outputs: extracted game files, CS2 exports and big dumps stay local
+skin_re/cs2_phoenix/
+skin_re/gta_raw/
+skin_re/gta_glb/
+skin_re/*_dump.json
+anim_re/gta/raw/
+anim_re/gta/common/
+anim_re/gta/meta/
+anim_re/gta/*.glb
+anim_re/cs2/gltf/
+anim_re/cs2/pak01_list.txt

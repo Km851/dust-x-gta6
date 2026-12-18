@@ -1,0 +1,26 @@
+12 clips, 12 animations
+  aim_def_front                              0.33s  anim 9 (11 frames, 158 tracks)
+  aim_def_left                               0.33s  anim 5 (11 frames, 158 tracks)
+  aim_def_right                              0.33s  anim 8 (11 frames, 158 tracks)
+  aim_max_front                              0.33s  anim 4 (11 frames, 158 tracks)
+  aim_max_left                               0.33s  anim 6 (11 frames, 158 tracks)
+  aim_max_low_front                          0.33s  anim 1 (11 frames, 158 tracks)
+  aim_max_low_left                           0.33s  anim 2 (11 frames, 158 tracks)
+  aim_max_low_right                          0.33s  anim 11 (11 frames, 158 tracks)
+  aim_max_right                              0.33s  anim 10 (11 frames, 158 tracks)
+  aim_min_front                              0.33s  anim 3 (11 frames, 158 tracks)
+  aim_min_left                               0.33s  anim 0 (11 frames, 158 tracks)
+  aim_min_right                              0.33s  anim 7 (11 frames, 158 tracks)
+  bone 00000000 103ca38a fmt 1: f0 [0.000 -0.000 -1.000 0.000]  mid [0.000 -0.000 -1.000 0.000]
+  bone 0bcc43f4 genericControl fmt 0: f0 [0.000 0.000 0.000 1.000]  mid [0.000 0.000 0.000 1.000]
+  bone 37fa9cfd genericControl fmt 0: f0 [1.000 0.000 0.000 1.000]  mid [1.000 0.000 0.000 1.000]
+  bone 6c61bfd9 genericControl fmt 0: f0 [0.000 0.000 0.000 1.000]  mid [0.000 0.000 0.000 1.000]
+  bone a2bd734f genericControl fmt 0: f0 [0.000 0.000 0.000 1.000]  mid [0.000 0.000 0.000 1.000]
+  bone adffec5e genericControl fmt 0: f0 [0.000 0.000 0.000 1.000]  mid [0.000 0.000 0.000 1.000]
+  bone b22e60ae genericControl fmt 0: f0 [0.999 0.000 0.000 1.000]  mid [0.999 0.000 0.000 1.000]
+  bone b6108b54 genericControl fmt 0: f0 [0.056 0.000 0.000 1.000]  mid [0.056 0.000 0.000 1.000]
+  bone d0303468 genericControl fmt 0: f0 [0.000 0.000 0.000 1.000]  mid [0.000 0.000 0.000 1.000]
+  bone d33214ce genericControl fmt 0: f0 [0.000 0.000 0.000 1.000]  mid [0.000 0.000 0.000 1.000]
+  bone f53db798 genericControl fmt 0: f0 [0.000 0.000 0.000 1.000]  mid [0.000 0.000 0.000 1.000]
+  bone fa019324 genericControl fmt 0: f0 [1.000 0.000 0.000 1.000]  mid [1.000 0.000 0.000 1.000]
+worst |q|-1: 0.0000, largest frame-to-frame change: 0.0000
