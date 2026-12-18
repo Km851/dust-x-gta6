@@ -258,7 +258,8 @@ local function find_answer(item)
             local x, y, z = get_entity_coords(h)
             -- Big pieces come up with their lowest point at the asked height, so their
             -- origin can be metres above it: match on x/y, place_piece sets the height.
-            if x and (x-item.x)^2 + (y-item.y)^2 <= 0.20^2 and math.abs(z-item.ask_z) <= 30 then
+            -- (skybox pieces are over 100 m tall: their origin can be far from the asked height)
+            if x and (x-item.x)^2 + (y-item.y)^2 <= 0.20^2 and math.abs(z-item.ask_z) <= 300 then
                 return h
             end
         end
