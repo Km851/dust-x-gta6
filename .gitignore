@@ -1,0 +1,34 @@
+# game and CS2 files (extracted, exported, built): not ours to publish, and huge
+backups/
+tex_re/
+tools/
+_dl/
+_vise_bundle/
+cs2_map_import/cs2_export/
+cs2_map_import/cs2_export_mat/
+cs2_map_import/cs2_skybox/
+cs2_map_import/cs2_skybox_ents/
+cs2_map_import/donor/
+cs2_map_import/donor_big/
+cs2_map_import/donor_colliders/
+bounds_re/scan/
+bounds_re/samples/
+bounds_re/target/
+*.zdr
+*.ztd
+*.ztyp
+*.ttpf
+*.rpf
+*.vpk
+*.png
+*.dds
+*.glb
+*.gltf
+*.bin
+*.pkl
+# logs and caches
+*.log
+__pycache__/
+*.pyc
+*.obj
+bounds_re/*.xml
