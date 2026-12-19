@@ -16,7 +16,7 @@ local FALLBACK_WEAPONS = {
     { slot = 9, name = "C4 + Armor + Focus", price = 600, category = "Gear", kind = "kit" },
 }
 
-local KEYBIND_TEXT = "PS5 L1:[Up]Arena [R]Spot [L]Bike [Dn]Wave | R1:[Up]Focus [R]Buy [Dn]Clear"
+local KEYBIND_TEXT = "PS5 L1:[Up]Arena [R]Spot [L]Bike [Dn]Wave | R1:[Up]Focus [R]Buy [Tri]Gun [Sq]CS2move [Dn]Clear"
 
 local function clamp01(v: number): number
     if type(v) ~= "number" or v ~= v then

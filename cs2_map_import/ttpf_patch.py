@@ -90,6 +90,27 @@ class Pool:
         return Image.open(io.BytesIO(hdr + blk))
 
 
+def fill_stream(unpacked, room):
+    """A zlib stream of `unpacked` that ends within 4 bytes of `room`.
+
+    The chunk word can only mark up to 4095 bytes of a range as padding, so a
+    much shorter stream than the old one would leave the game reading zero
+    bytes after the stream's end (stock chunks never have any). Instead the
+    stream itself is lengthened with empty stored deflate blocks (5 bytes
+    each, no output), so the game reads exactly a valid stream."""
+    c = zlib.compressobj(9, zlib.DEFLATED, 15)
+    head = c.compress(unpacked) + c.flush(zlib.Z_SYNC_FLUSH)  # byte aligned, not final
+    tail = b'\x01\x00\x00\xff\xff' + struct.pack('>I', zlib.adler32(unpacked))  # final empty block + checksum
+    k = (room - len(head) - len(tail)) // 5
+    if k < 0:
+        return zlib.compress(unpacked, 9)
+    out = head + b'\x00\x00\x00\xff\xff' * k + tail
+    d = zlib.decompressobj()
+    if d.decompress(out) != unpacked or not d.eof or d.unused_data:
+        raise SystemExit('filled zlib stream does not read back')
+    return out
+
+
 def patch(path, replacements, backup_path):
     """replacements: {key: allocation bytes (the texture's whole tiled data)}.
     Writes in place; saves the original file ranges to backup_path (json)."""
@@ -118,6 +139,8 @@ def patch(path, replacements, backup_path):
         room = c['end'] - c['off']
         if len(packed) > room:
             raise SystemExit(f'chunk at {c["off"]:#x}: packed {len(packed)} bytes, room {room}; nothing written')
+        if c['codec'] == 8 and room - len(packed) > 255:
+            packed = fill_stream(bytes(unpacked), room)
         writes.append((c['off'], packed + bytes(room - len(packed))))
         # the chunk's word says how much of its range is padding: the game (and Pool) read
         # range - padding bytes, so a longer stream than the old one needs a smaller number

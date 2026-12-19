@@ -181,6 +181,10 @@ function Cs2Movement.new(opts: any?)
         use_unverified_state = cfg.use_unverified_state ~= false,
         native_stick = if type(cfg.native_stick) == "table" then cfg.native_stick else nil,
         debug = cfg.debug == true,
+        ground_mode = if cfg.ground_mode == "velocity" then "velocity" else "rate",
+        run_blend = 2.0,
+        blend_applied = false,
+        rate_fb = 1.0,
 
         -- runtime
         active = false,
@@ -241,6 +245,13 @@ end
 
 -- Hands the ped back to GTA: restores the anim rate and clears jump state. Safe to call often.
 function Cs2Movement:_release(ped: any?, reason: string)
+    if self.blend_applied then
+        local target = self.rate_ped or ped
+        if native_available() and handle_valid(target) then
+            ncall("PED::_CLEAR_PED_MIN_MOVE_BLEND_RATIO", "h->", target)
+        end
+        self.blend_applied = false
+    end
     if self.rate_applied then
         local target = self.rate_ped or ped
         if native_available() and handle_valid(target) then
@@ -253,6 +264,11 @@ function Cs2Movement:_release(ped: any?, reason: string)
     self.wrote_last = false
     self.jump_active = false
     self.mode = if self.enabled then ("passthrough: " .. reason) else "off"
+    -- say why GTA keeps control (once per new reason; "idle" is normal and stays quiet)
+    if self.debug and self.enabled and reason ~= self._last_reason and reason ~= "idle" then
+        self._last_reason = reason
+        self:_emit("GTA keeps control: " .. reason)
+    end
 end
 
 function Cs2Movement:_set_backoff(sec: number, reason: string)
@@ -269,6 +285,10 @@ function Cs2Movement:_weapon_hash(ped: string, ctx: any): number
     if self.read_weapon_native then
         -- UNVERIFIED: GTA V shape GET_SELECTED_PED_WEAPON(Ped) -> Hash. Off by default.
         local ok, h = ncall("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", ped)
+        if self.debug and ok and h ~= self._seen_weapon then
+            self._seen_weapon = h
+            self:_emit(string.format("game weapon: %s", if type(h) == "number" then string.format("0x%08X", h) else tostring(h)))
+        end
         if ok and type(h) == "number" and Cs2Movement.WEAPON_SPEED[h] ~= nil then
             return h
         end
@@ -396,6 +416,12 @@ function Cs2Movement:_read_move(): (number, number, boolean)
         -- UNVERIFIED signature (GTA V shape): GET_CONTROL_NORMAL(int pad, int control) -> float.
         local okx, nx = ncall("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, ns.x)
         local oky, ny = ncall("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, ns.y)
+        if self.debug and okx and oky then
+            self._stick_log = (self._stick_log or 0) + 1
+            if self._stick_log % 60 == 1 and (math.abs(nx or 0) > 0.05 or math.abs(ny or 0) > 0.05) then
+                self:_emit(string.format("game stick: %08X = %.2f, %08X = %.2f", ns.x, nx or 0, ns.y, ny or 0))
+            end
+        end
         if okx and oky and finite(nx) and finite(ny) then
             nx = math.clamp(nx, -1.0, 1.0)
             ny = math.clamp(ny, -1.0, 1.0)
@@ -555,9 +581,16 @@ function Cs2Movement:tick(dt: number, ped: any, ctx: any?)
         else
             self.push_ticks = 0
         end
-        if cmd > 1.5 and act < cmd * 0.5 then
-            -- Blocked by a wall / crate: keep only what physics allowed (slide along it).
-            self.vx, self.vy = gvx, gvy
+        -- Blocked by a wall / crate: keep only what physics allowed (slide along it). Several
+        -- ticks in a row and well below the command: GTA's own locomotion also drags the measured
+        -- speed down every tick, and treating that as a wall reset the speed each frame.
+        if cmd > 1.5 and act < cmd * 0.35 then
+            self.wall_ticks = (self.wall_ticks or 0) + 1
+            if self.wall_ticks >= 5 then
+                self.vx, self.vy = gvx, gvy
+            end
+        else
+            self.wall_ticks = 0
         end
         if self.jump_active and self.cmd_vz > 1.0 and gvz < self.cmd_vz - GTA_GRAVITY * step - 2.5 then
             self.jump_vz = math.min(0.0, gvz) -- hit a ceiling / overhang
@@ -696,6 +729,34 @@ function Cs2Movement:tick(dt: number, ped: any, ctx: any?)
         return
     end
 
+    if self.ground_mode == "rate" and not airborne and not self.jump_active then
+        -- GTA's own locomotion moves her (velocity writes are overridden on foot): steer the
+        -- run animation's rate so the speed she really reaches matches the CS2 weapon speed.
+        local act = math.sqrt(gvx * gvx + gvy * gvy)
+        local target = wishspeed
+        -- GTA walks unless told otherwise: hold the run gait (move blend 2 = run, 3 = sprint)
+        -- while the stick is pushed, then the rate below trims it to the weapon's speed.
+        if target > 0.5 and not self.crouched then
+            ncall("PED::SET_PED_MIN_MOVE_BLEND_RATIO", "h,f32->", ped, self.run_blend * math.min(1.0, mag + 0.25))
+            self.blend_applied = true
+        end
+        if act > 0.5 and target > 0.5 then
+            local want = self.rate_fb * target / act
+            self.rate_fb = math.clamp(self.rate_fb + (want - self.rate_fb) * math.min(1.0, step * 6.0), 0.4, 2.0)
+        end
+        if ncall("PED::SET_PED_MOVE_RATE_OVERRIDE", "h,f32->", ped, self.rate_fb) then
+            self.rate_applied = true
+            self.rate_ped = ped
+        end
+        self.cmd_vx, self.cmd_vy, self.cmd_vz = dx * target, dy * target, gvz
+        self.vx, self.vy = gvx, gvy
+        self.wrote_last = true
+        self.mode = "ground (rate)"
+        self:_controls_block(false)
+        self:_debug(step)
+        return
+    end
+
     local ok_set = ncall("ENTITY::SET_ENTITY_VELOCITY", "h,v3->", ped, vx, vy, vz)
     self.wrote_last = ok_set
     self.cmd_vx, self.cmd_vy, self.cmd_vz = vx, vy, vz
@@ -741,9 +802,9 @@ function Cs2Movement:_debug(step: number)
     end
     if self._dbg_n > 0 then
         self:_emit(string.format(
-            "[cs2_movement] %s | %s max %.0f u/s | commanded avg %.0f u/s, measured avg %.0f u/s (%d ticks)",
+            "%s | %s max %.0f u/s | target avg %.0f u/s, measured avg %.0f u/s | anim rate %.2f (%d ticks)",
             self.mode, self.weapon_label, self.max_ups,
-            self._dbg_cmd / self._dbg_n / U2M, self._dbg_act / self._dbg_n / U2M, self._dbg_n))
+            self._dbg_cmd / self._dbg_n / U2M, self._dbg_act / self._dbg_n / U2M, self.rate_fb, self._dbg_n))
     end
     self._dbg_timer, self._dbg_cmd, self._dbg_act, self._dbg_n = 0.0, 0.0, 0.0, 0
 end

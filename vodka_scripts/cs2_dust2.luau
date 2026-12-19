@@ -4,7 +4,6 @@ local Cs2Arena = require("cs2_arena")
 local Cs2Combat = require("cs2_combat")
 local Cs2Hud = require("cs2_hud")
 local ViseHelpers = require("vise_helpers")
-local Cs2Movement = require("cs2_movement")
 -- The whole map (156 pieces with CS2 textures) must be built within this time.
 local BUILD_LIMIT_SEC = 1500
 -- Dust 2 is always a sunny afternoon: while the map is up the clock is held there
@@ -91,15 +90,13 @@ local combat = Cs2Combat.new({
         vise.log("[cs2_combat] " .. msg)
     end,
 })
--- CS2 movement (OFF by default; toggled from the UI / R1+Square / K)
-local movement = Cs2Movement.new({
-    log = function(msg: string)
-        vise.log("[cs2_movement] " .. msg)
-    end,
-    arena = arena,
-    combat = combat,
-    debug = true, -- logs commanded vs measured speed every 2 s (first tests)
-})
+-- weapon swap for speed tests (CS2 movement itself: cs2_move.luau)
+local WEAPON_CYCLE = {
+    { hash = 0x5DD5E66D, ammo = 300, name = "AK-47" },
+    { hash = 0x29EB8AE0, ammo = 70, name = "Deagle" },
+    { hash = 0x4969611C, ammo = 1, name = "Knife" },
+}
+local weapon_cycle = 0
 
 local hud_visible = true
 local pending_action: string? = nil
@@ -484,7 +481,6 @@ local function execute_full_cleanup()
     leave_platform(ped)
     set_fly_roam(false, ped)
     combat:cleanup()
-    movement:cleanup(ped)
     arena:cleanup()
     if ghost_town then
         ghost_town = false
@@ -725,8 +721,8 @@ vise.on_tick(function(dt: number)
             elseif pad_pressed("DPAD_DOWN") then
                 pending_action = "cleanup"
                 combo_block_grace = 0.25
-            elseif pad_pressed("SQUARE") then
-                pending_action = "toggle_movement"
+            elseif pad_pressed("TRIANGLE") then
+                pending_action = "next_weapon"
                 combo_block_grace = 0.25
             end
         end
@@ -751,8 +747,12 @@ vise.on_tick(function(dt: number)
         elseif vise.input.just_pressed("B") then
             combat:toggle_buy_menu()
             pad_nav_repeat_timer = 0.35
-        elseif vise.input.just_pressed("K") then
-            pending_action = "toggle_movement"
+        elseif vise.input.just_pressed("1") then
+            pending_action = "weapon_1"
+        elseif vise.input.just_pressed("2") then
+            pending_action = "weapon_2"
+        elseif vise.input.just_pressed("3") then
+            pending_action = "weapon_3"
         elseif vise.input.just_pressed("DELETE") or vise.input.just_pressed("DEL") then
             pending_action = "cleanup"
         end
@@ -764,9 +764,13 @@ vise.on_tick(function(dt: number)
         pending_action = nil
         if act == "cleanup" then
             execute_full_cleanup()
-        elseif act == "toggle_movement" then
-            local on = movement:toggle(ped)
-            vise.log("[cs2_dust2] CS2 movement: " .. (if on then "ON" else "OFF"))
+        elseif (act == "next_weapon" or string.sub(act, 1, 7) == "weapon_") and ped ~= nil then
+            -- AK-47 -> Deagle -> knife (keys 1 / 2 / 3, like CS2), to compare run speeds (215 / 230 / 250 u/s)
+            local pick = tonumber(string.sub(act, 8))
+            weapon_cycle = if pick ~= nil then pick else weapon_cycle % #WEAPON_CYCLE + 1
+            local w = WEAPON_CYCLE[weapon_cycle]
+            local ok = combat:equip_weapon_hash(ped, w.hash, w.ammo)
+            vise.log(string.format("[cs2_dust2] weapon: %s%s", w.name, if ok then "" else " (failed)"))
         elseif pending_build ~= nil then
             -- Keep the staged entity still until the last arena piece is in place.
             vise.log("[cs2_arena] " .. arena:get_state().status .. " - waiting before " .. act)
@@ -840,11 +844,7 @@ vise.on_tick(function(dt: number)
         update_roam_physics(ped, safe_dt)
     end
 
-    -- 6b. CS2 movement (no-op unless enabled; steps aside in vehicles / ragdoll / fly-roam / building)
-    movement:tick(safe_dt, ped, {
-        fly_roam = fly_roam_enabled,
-        busy = pending_build ~= nil,
-    })
+    -- 6b. CS2 movement lives in its own script, cs2_move.luau
 
     -- 7. Per-tick updates for spawners, Focus meter, and bot tracking
     arena:tick(safe_dt)
@@ -867,15 +867,6 @@ vise.ui.on_menu(function()
         vise.ui.separator()
         local next_vis, vis_ch = vise.ui.checkbox("Show CS2 HUD Overlay", hud_visible)
         if vis_ch then hud_visible = next_vis end
-        local ms = movement:get_state() -- pure read, no natives
-        local mv_on, mv_ch = vise.ui.checkbox("CS2 movement (R1+Sq / K)", ms.enabled)
-        if mv_ch and mv_on ~= ms.enabled then
-            pending_action = "toggle_movement" -- natives only run on the tick thread
-        end
-        if ms.enabled then
-            vise.ui.text(string.format("Move: %s | %s | %.0f / %.0f u/s%s", ms.mode, ms.weapon,
-                ms.speed_ups, ms.max_ups, if ms.crouched then " | crouched" else ""))
-        end
         if vise.ui.button("Gellhorn Open (L1+Up)") then
             pending_action = "deploy_gellhorn"
         end
